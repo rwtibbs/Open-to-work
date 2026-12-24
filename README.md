@@ -93,6 +93,25 @@ The scanner does **broad market discovery** across keyless remote-job aggregator
 
 Run on demand or schedule it (default: twice daily). Each scan surfaces a ranked shortlist of **new** matching roles — deduped so nothing repeats — and you can drop any one straight into the tailoring pipeline.
 
+#### Optional US listings in direct scans
+
+To try The [Jobs API](https://thejobsapi.com/), copy the `thejobsapi` block from
+`references/scanner_config.template.json` into your scanner config. Set `enabled`
+to `true`, leave `mode` as `sample` and run:
+
+```sh
+python3 scripts/job_scanner.py --config user-library/scanner_config.json --dry-run
+```
+
+Your scanner criteria filter a shared sample of 500 US jobs refreshed daily.
+The sample needs no key and only runs during a dry run, which writes the
+shortlist without updating seen postings.
+
+For account searches, set `mode` to `account`, set `title` to your target role,
+and export `THEJOBSAPI_KEY` in your shell. Each scan can fetch up to 100 US
+jobs in five pages and uses account credits even with `--dry-run`. Neither
+mode runs with `--print-urls` or `--input-dir`.
+
 ### 4. Stay in the loop after you apply
 
 - **Prep and practice** — when you land an interview, it builds a tailored prep kit and runs a live mock, then debriefs the real interview from a transcript (Meetily recommended) and feeds the lessons back into your library.

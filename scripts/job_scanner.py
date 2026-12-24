@@ -171,8 +171,10 @@ def location_bucket(loc, criteria):
 # --------------------------------------------------------------------------- #
 # HTTP
 # --------------------------------------------------------------------------- #
-def _http_get_json(url):
+def _http_get_json(url, bearer=None):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    if bearer:
+        req.add_unredirected_header("Authorization", "Bearer " + bearer)
     with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
     return json.loads(raw)
@@ -431,6 +433,28 @@ def normalize_jobicy(payload, label):
     return out
 
 
+def normalize_thejobsapi(payload, label):
+    out = []
+    for j in payload["jobs"]:
+        loc = ", ".join([p["label"] for p in j.get("locations") or [] if p.get("label")] + ["US"])
+        salary = j.get("salary") or {}
+        comp_text, comp_max = None, None
+        if salary.get("period") == "YEAR" and salary.get("currency") == "USD":
+            comp_text, comp_max = _comp_from_minmax(salary.get("min"), salary.get("max"))
+        posted_date, posted_epoch = _posted(j.get("posted_at"))
+        out.append({
+            "id": "thejobsapi:{}".format(j["id"]),
+            "company": (j.get("organization") or "").strip(),
+            "title": (j.get("title") or "").strip(),
+            "location": _mark_remote(loc) if j.get("remote") else loc,
+            "url": j.get("url") or j.get("apply_url") or "",
+            "description": j.get("description_text") or "",
+            "comp_text": comp_text, "comp_max": comp_max,
+            "posted_date": posted_date, "posted_epoch": posted_epoch,
+        })
+    return out
+
+
 def normalize_adzuna(payload, label):
     out = []
     for j in payload.get("results", []):
@@ -587,6 +611,7 @@ NORMALIZERS = {
     "arbeitnow": normalize_arbeitnow,
     "jobicy": normalize_jobicy,
     "adzuna": normalize_adzuna,
+    "thejobsapi": normalize_thejobsapi,
     "greenhouse": normalize_greenhouse,
     "lever": normalize_lever,
     "ashby": normalize_ashby,
@@ -673,12 +698,44 @@ def build_fetch_tasks(config):
     return tasks
 
 
+def _fetch_thejobsapi(source):
+    mode = source.get("mode", "sample")
+    key = None
+    params = {"limit": 100}
+    if mode == "sample":
+        url = "https://api.thejobsapi.com/v1/demo/jobs"
+    elif mode == "account":
+        url = "https://api.thejobsapi.com/v1/jobs"
+        key = os.environ.get("THEJOBSAPI_KEY", "").strip()
+        title = (source.get("title") or "").strip()
+        if not key or not key.isascii() or not key.isprintable() or not title:
+            raise ValueError("account mode requires THEJOBSAPI_KEY and a title")
+        params.update(country="US", title=title, description="text")
+    else:
+        raise ValueError("thejobsapi mode must be sample or account")
+
+    jobs = []
+    seen = set()
+    for _ in range(5):
+        page = _http_get_json(url + "?" + urllib.parse.urlencode(params), bearer=key)
+        jobs.extend(page["jobs"])
+        cursor = page.get("next_cursor")
+        limit = 100 if key else page.get("sample", {}).get("size", 500)
+        if not cursor or cursor in seen or len(jobs) >= limit:
+            break
+        seen.add(cursor)
+        params.update(cursor=cursor, limit=min(100, limit - len(jobs)))
+    return {"jobs": jobs}
+
+
 def _load_task_payload(task, input_dir):
     """In --input-dir mode read the saved file; else hit the live API."""
     if input_dir:
         path = os.path.join(input_dir, task["filename"])
         with open(path, "r", encoding="utf-8") as fh:
             return json.load(fh)
+    if task["source"] == "thejobsapi":
+        return _fetch_thejobsapi(task["settings"])
     return _http_get_json(task["url"])
 
 
@@ -941,6 +998,11 @@ def run(config_path, seen_path, shortlist_path, dry_run=False, input_dir=None):
     run_dupes = set()
 
     tasks = build_fetch_tasks(config)
+    # Direct scans only. The unattended URL list cannot carry an account header.
+    api = config.get("thejobsapi") or {}
+    mode = api.get("mode", "sample")
+    if not input_dir and api.get("enabled") and (dry_run or mode == "account"):
+        tasks.append({"source": "thejobsapi", "label": mode, "settings": api})
 
     # In --input-dir mode, also pick up extra {source}__{label}.json files
     # dropped in (browser pass: linkedin/wellfound/builtin/manual).
@@ -952,6 +1014,8 @@ def run(config_path, seen_path, shortlist_path, dry_run=False, input_dir=None):
             if not fn.endswith(".json") or "__" not in fn or fn in existing:
                 continue
             src = fn.split("__", 1)[0]
+            if src == "thejobsapi":
+                continue  # never replay a preview into a scheduled shortlist
             # Accept exact NORMALIZERS keys AND any "builtin-*" regional variant.
             normalizer_key = src if src in NORMALIZERS else (
                 "builtin" if src.startswith("builtin-") else None)

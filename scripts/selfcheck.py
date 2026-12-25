@@ -35,6 +35,7 @@ import py_compile
 import shutil
 import sys
 import tempfile
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -157,11 +158,36 @@ def check_scanner_logic():
         mark_fail("crypto posting that really mentions 'defi' was NOT excluded — exclude gate broken")
 
 
+def check_thejobsapi():
+    js = _import_scanner()
+    listing = {"id": 7, "title": "Product Designer", "remote": True,
+               "salary": {"min": 95000, "max": 115000, "currency": "USD", "period": "YEAR"}}
+    pages = [{"jobs": [], "next_cursor": "page2"}, {"jobs": [listing]}]
+    with patch.dict(os.environ, THEJOBSAPI_KEY="test"), patch.object(js, "_http_get_json", side_effect=pages) as get:
+        payload = js._fetch_thejobsapi({"mode": "sample"})
+        if any(call.kwargs["bearer"] for call in get.call_args_list) or "cursor=page2" not in get.call_args.args[0]:
+            mark_fail("sample must follow the cursor without using the account key")
+    row = js.normalize_thejobsapi(payload, "sample")[0]
+    if row["comp_max"] != 115000 or "remote" not in row["location"].lower():
+        mark_fail("US sample lost the salary or remote flag")
+    listing["salary"].update(min=0, max=1500, period="WEEK")
+    weekly = js.normalize_thejobsapi({"jobs": [listing]}, "sample")[0]
+    if weekly["comp_text"] != "Up to $1,500/week" or weekly["comp_max"] is not None:
+        mark_fail("Weekly ceiling treated as an annual salary")
+    with patch.dict(os.environ, THEJOBSAPI_KEY="test"), patch.object(js.urllib.request, "urlopen") as open_url:
+        open_url.return_value.__enter__.return_value.read.return_value = b'{"jobs": []}'
+        js._fetch_thejobsapi({"mode": "account", "title": "product designer"})
+        req = open_url.call_args.args[0]
+        if req.get_header("Authorization") != "Bearer test" or "test" in req.full_url:
+            mark_fail("account searches must authenticate by header only")
+
+
 if __name__ == "__main__":
     print("open-to-work selfcheck")
     check_compile()
     check_deps()
     check_scanner_logic()
+    check_thejobsapi()
     print("\n" + ("SELFCHECK FAILED — fix the FAIL lines above." if _failed
                   else "SELFCHECK PASSED — compile + scanner logic OK (heed any 'warn' deps)."))
     sys.exit(1 if _failed else 0)

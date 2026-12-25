@@ -25,6 +25,13 @@
     }
   },
 
+  "thejobsapi": {
+    "enabled": false,
+    "_note": "Direct scans only. The US sample requires --dry-run. Account mode uses THEJOBSAPI_KEY from the environment and the title below.",
+    "mode": "sample",
+    "title": "product designer"
+  },
+
   "adzuna": {
     "enabled": false,
     "_note": "OPTIONAL. Needs a free Adzuna API key (app_id + app_key from developer.adzuna.com). When enabled AND keys are set, queries the US jobs endpoint with max_days_old. When disabled, skipped silently. Adzuna salaries are often PREDICTED estimates, not employer-stated — the script ignores predicted figures so they can't trip the sub-floor drop.",

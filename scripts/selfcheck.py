@@ -170,6 +170,10 @@ def check_thejobsapi():
     row = js.normalize_thejobsapi(payload, "sample")[0]
     if row["comp_max"] != 115000 or "remote" not in row["location"].lower():
         mark_fail("US sample lost the salary or remote flag")
+    listing["salary"].update(min=0, max=1500, period="WEEK")
+    weekly = js.normalize_thejobsapi({"jobs": [listing]}, "sample")[0]
+    if weekly["comp_text"] != "Up to $1,500/week" or weekly["comp_max"] is not None:
+        mark_fail("Weekly ceiling treated as an annual salary")
     with patch.dict(os.environ, THEJOBSAPI_KEY="test"), patch.object(js.urllib.request, "urlopen") as open_url:
         open_url.return_value.__enter__.return_value.read.return_value = b'{"jobs": []}'
         js._fetch_thejobsapi({"mode": "account", "title": "product designer"})

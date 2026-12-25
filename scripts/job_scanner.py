@@ -441,6 +441,16 @@ def normalize_thejobsapi(payload, label):
         comp_text, comp_max = None, None
         if salary.get("period") == "YEAR" and salary.get("currency") == "USD":
             comp_text, comp_max = _comp_from_minmax(salary.get("min"), salary.get("max"))
+            if comp_text and not salary.get("min"):
+                comp_text = "Up to " + comp_text
+        elif salary.get("period") == "WEEK" and salary.get("currency") == "USD":
+            # Display the original unit without comparing it to an annual floor.
+            lo, hi = salary.get("min"), salary.get("max")
+            if lo and hi and lo != hi:
+                comp_text = f"${lo:,}-${hi:,}/week"
+            elif lo or hi:
+                prefix = "Up to " if not lo else "From " if not hi else ""
+                comp_text = f"{prefix}${lo or hi:,}/week"
         posted_date, posted_epoch = _posted(j.get("posted_at"))
         out.append({
             "id": "thejobsapi:{}".format(j["id"]),
